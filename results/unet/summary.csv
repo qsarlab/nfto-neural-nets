@@ -1,0 +1,4 @@
+dataset,total_evaluated,max_iou_pct,median_iou_pct,mean_iou_pct,min_iou_pct
+validation,244,96.68,93.61,91.49,61.92
+afc,50,95.06,87.22,87.5,76.66
+afd,50,95.52,85.28,85.7,76.25

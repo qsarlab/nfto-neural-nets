@@ -1,0 +1,58 @@
+# Streamlit theme for the Battery XCT Particle Analyser.
+#
+# These tokens colour Streamlit's own widgets. Everything else -- typography
+# scale, panels, tables, the header -- is defined in assets/styles.css, which
+# reads the same values as CSS custom properties so the two stay in step.
+
+[theme]
+base = "light"
+
+primaryColor        = "#4A7396"   # deep steel - actions, focus rings
+backgroundColor     = "#FBF7F2"   # warm paper
+secondaryBackgroundColor = "#F4EDE3"  # sidebar / panels
+textColor           = "#16202A"   # ink
+linkColor           = "#4A7396"
+borderColor         = "#DCCDBB"
+dataframeBorderColor = "#DCCDBB"
+dataframeHeaderBackgroundColor = "#EFE4D5"
+codeBackgroundColor = "#F4EDE3"
+
+baseRadius   = "0.25rem"
+buttonRadius = "0.25rem"
+baseFontSize = 15
+
+font        = "ui-sans-serif, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif"
+headingFont = "ui-serif, 'Iowan Old Style', 'Palatino Linotype', Palatino, Georgia, 'Times New Roman', serif"
+codeFont    = "ui-monospace, 'JetBrains Mono', 'Cascadia Mono', Consolas, 'DejaVu Sans Mono', monospace"
+
+# Palette-derived chart colours, ordered for maximum separation.
+chartCategoricalColors = [
+    "#4A7396", "#C8A87E", "#7FA894", "#B2848B",
+    "#81A6C6", "#D2C4B4", "#5F7E8C", "#9C8AA6",
+]
+# Streamlit requires EXACTLY 10 entries here (and for chartDivergingColors);
+# any other count is rejected outright and the built-in palette is used instead.
+# These are 10 even samples of batseg.visuals.BRAND_COLORMAP, so Streamlit's
+# charts and the app's own property heat maps share one ramp. Relative luminance
+# falls monotonically 0.785 -> 0.099 across the ten stops.
+chartSequentialColors = [
+    "#F3E3D0", "#E8D9C7", "#DDCFBE", "#D2C4B4", "#B7BABA",
+    "#9CB0C0", "#81A6C6", "#698DAC", "#517492", "#3A5C79",
+]
+
+[theme.dark]
+backgroundColor     = "#10171F"
+secondaryBackgroundColor = "#182029"
+textColor           = "#E9EFF4"
+primaryColor        = "#AACDDC"
+linkColor           = "#AACDDC"
+borderColor         = "#2C3A47"
+dataframeBorderColor = "#2C3A47"
+dataframeHeaderBackgroundColor = "#1E2833"
+codeBackgroundColor = "#182029"
+
+[server]
+maxUploadSize = 400
+
+[browser]
+gatherUsageStats = false

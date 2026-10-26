@@ -1,0 +1,13 @@
+# Normalise line endings so the repository stays clean across platforms.
+* text=auto eol=lf
+
+# Model weights: Git LFS, and never treated as text.
+*.keras filter=lfs diff=lfs merge=lfs -text
+
+# Binary assets.
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.tif binary
+*.tiff binary
+*.bmp binary

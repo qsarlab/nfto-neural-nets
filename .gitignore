@@ -1,0 +1,23 @@
+# Virtual environments
+.venv*/
+venv/
+env/
+
+# Python bytecode & caches
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# SAM 2 source checkout and checkpoint (fetched by sam2_baseline/setup_sam2.sh)
+sam2_baseline/third_party/
+sam2_baseline/checkpoints/
+
+# Outputs of local re-runs (published results live in results/)
+runs/
+
+# Editors / OS
+.vscode/
+.idea/
+.claude/
+.DS_Store
+Thumbs.db

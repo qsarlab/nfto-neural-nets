@@ -1,0 +1,600 @@
+/* ==========================================================================
+   Battery XCT Particle Analyser - interface stylesheet
+   --------------------------------------------------------------------------
+   Design intent: laboratory instrument software crossed with a journal page.
+   Restrained hairlines, a serif display face, tabular figures for every
+   number, and no decoration that does not carry information.
+
+   Palette
+     #81A6C6  steel   primary accent
+     #AACDDC  sky     secondary accent / dark-mode accent
+     #F3E3D0  cream   warm surfaces
+     #D2C4B4  sand    rules and muted marks
+   Deeper steels (#4A7396, #3A5C79) and inks (#16202A) are darkened from the
+   same hue family so text meets WCAG AA against every surface it sits on.
+   ========================================================================== */
+
+:root {
+  --bx-paper:        #FBF7F2;
+  --bx-surface:      #FFFFFF;
+  --bx-surface-warm: #F7EFE4;
+  --bx-surface-sunk: #F1E8DC;
+
+  --bx-line:         #DCCDBB;
+  --bx-line-soft:    #EADFD1;
+  --bx-line-strong:  #C3AF99;
+
+  --bx-ink:          #16202A;
+  --bx-ink-2:        #3D4E5E;
+  --bx-ink-3:        #6E7F8E;
+
+  --bx-accent:       #4A7396;
+  --bx-accent-deep:  #3A5C79;
+  --bx-accent-mid:   #81A6C6;
+  --bx-accent-soft:  #AACDDC;
+  --bx-warm:         #F3E3D0;
+  --bx-sand:         #D2C4B4;
+
+  --bx-ok:           #4E7C63;
+  --bx-warn:         #9A7233;
+  --bx-alert:        #9C5460;
+
+  --bx-serif: ui-serif, "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, "Times New Roman", serif;
+  --bx-sans:  ui-sans-serif, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --bx-mono:  ui-monospace, "JetBrains Mono", "Cascadia Mono", Consolas, "DejaVu Sans Mono", monospace;
+
+  --bx-radius: 3px;
+  --bx-shadow: 0 1px 2px rgba(22, 32, 42, .05), 0 8px 24px -18px rgba(22, 32, 42, .35);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bx-paper:        #10171F;
+    --bx-surface:      #172029;
+    --bx-surface-warm: #1B2530;
+    --bx-surface-sunk: #141C25;
+
+    --bx-line:         #2C3A47;
+    --bx-line-soft:    #222E39;
+    --bx-line-strong:  #3D4E5E;
+
+    --bx-ink:          #E9EFF4;
+    --bx-ink-2:        #B9C7D3;
+    --bx-ink-3:        #8496A5;
+
+    --bx-accent:       #AACDDC;
+    --bx-accent-deep:  #81A6C6;
+    --bx-accent-mid:   #81A6C6;
+    --bx-accent-soft:  #4A7396;
+    --bx-warm:         #D2C4B4;
+    --bx-sand:         #6E6355;
+
+    --bx-ok:           #8FBFA3;
+    --bx-warn:         #D8B571;
+    --bx-alert:        #D79AA4;
+
+    --bx-shadow: 0 1px 2px rgba(0, 0, 0, .4), 0 10px 28px -20px rgba(0, 0, 0, .8);
+  }
+}
+
+/* Streamlit stamps the active theme on the root element; it must win over
+   the OS-level media query in both directions. */
+:root[data-theme="light"] {
+  --bx-paper: #FBF7F2;      --bx-surface: #FFFFFF;
+  --bx-surface-warm: #F7EFE4; --bx-surface-sunk: #F1E8DC;
+  --bx-line: #DCCDBB;       --bx-line-soft: #EADFD1;  --bx-line-strong: #C3AF99;
+  /* ink-3 carries figure captions, tile keys, provenance labels and inactive
+     tab labels. At the old #6E7F8E it reached only 3.9:1 on paper and 3.4:1 on
+     the sunk panel -- below AA for normal text, and these are numbers a reader
+     has to be able to check. #5D6B78 keeps the slate hue and clears 4.5:1 on
+     every surface it is used on (worst case 4.5 on --bx-surface-sunk). */
+  --bx-ink: #16202A;        --bx-ink-2: #3D4E5E;      --bx-ink-3: #5D6B78;
+  --bx-accent: #4A7396;     --bx-accent-deep: #3A5C79;
+  --bx-accent-mid: #81A6C6; --bx-accent-soft: #AACDDC;
+  --bx-warm: #F3E3D0;       --bx-sand: #D2C4B4;
+  --bx-ok: #4E7C63;         --bx-warn: #9A7233;       --bx-alert: #9C5460;
+}
+:root[data-theme="dark"] {
+  --bx-paper: #10171F;      --bx-surface: #172029;
+  --bx-surface-warm: #1B2530; --bx-surface-sunk: #141C25;
+  --bx-line: #2C3A47;       --bx-line-soft: #222E39;  --bx-line-strong: #3D4E5E;
+  --bx-ink: #E9EFF4;        --bx-ink-2: #B9C7D3;      --bx-ink-3: #8496A5;
+  --bx-accent: #AACDDC;     --bx-accent-deep: #81A6C6;
+  --bx-accent-mid: #81A6C6; --bx-accent-soft: #4A7396;
+  --bx-warm: #D2C4B4;       --bx-sand: #6E6355;
+  --bx-ok: #8FBFA3;         --bx-warn: #D8B571;       --bx-alert: #D79AA4;
+}
+
+/* --------------------------------------------------------------------------
+   Base
+   -------------------------------------------------------------------------- */
+/* Typography is set on the root and inherited. It must NOT be forced onto
+   Streamlit's own elements with something like [class*="st-"]: that selector
+   also matches the emotion classes on Material Symbols icon spans, and those
+   icons are ligatures -- the span's text content is literally
+   "keyboard_double_arrow_right" and the icon font substitutes the glyph.
+   Override their font-family and the raw name is what the user sees.
+   The interface, heading and code faces are declared in .streamlit/config.toml,
+   which Streamlit applies without touching the icon font. */
+html, body, .stApp {
+  font-family: var(--bx-sans);
+  font-feature-settings: "kern" 1, "liga" 1;
+}
+
+/* Belt and braces: whatever else happens above, anything Streamlit renders as
+   a Material Symbols glyph keeps the icon font and its ligature substitution.
+   Every icon the component emits carries translate="no"; the testid varies per
+   widget (stIconMaterial, stTextInputIcon, stTooltipIcon, ...), so match on the
+   stable attribute rather than enumerating names. */
+span[data-testid="stIconMaterial"],
+span[data-testid$="Icon"],
+[data-testid="stSidebarCollapseButton"] span[translate="no"],
+.material-symbols-rounded {
+  font-family: "Material Symbols Rounded" !important;
+  font-feature-settings: "liga" !important;
+  font-variant-numeric: normal;
+  letter-spacing: normal;
+}
+
+.stApp { background: var(--bx-paper); }
+
+.stMainBlockContainer,
+.block-container {
+  padding-top: 1.6rem;
+  padding-bottom: 4rem;
+  max-width: 1500px;
+}
+
+/* Streamlit's floating toolbar competes with the masthead. The Deploy button
+   is meaningless for a local analysis tool, so it goes too. */
+[data-testid="stHeader"] { background: transparent; }
+[data-testid="stAppDeployButton"] { display: none; }
+#MainMenu, footer { visibility: hidden; }
+
+h1, h2, h3, h4 {
+  font-family: var(--bx-serif);
+  color: var(--bx-ink);
+  letter-spacing: -0.006em;
+  font-weight: 600;
+}
+
+/* Bare `span` is deliberately excluded: colour inherits anyway, and forcing it
+   would also repaint icon glyphs and Streamlit's own semantic colouring. */
+p, li, label { color: var(--bx-ink-2); }
+
+code, kbd, pre, .bx-mono { font-family: var(--bx-mono); font-variant-numeric: tabular-nums; }
+
+a { color: var(--bx-accent); text-underline-offset: 2px; }
+
+/* --------------------------------------------------------------------------
+   Masthead
+   -------------------------------------------------------------------------- */
+.bx-masthead {
+  position: relative;
+  border: 1px solid var(--bx-line);
+  border-top: 3px solid var(--bx-accent);
+  border-radius: var(--bx-radius);
+  /* Plain fill first: browsers without color-mix() drop the layered shorthand
+     below wholesale, and would otherwise leave the masthead transparent. */
+  background-color: var(--bx-surface);
+  background:
+    linear-gradient(135deg, color-mix(in srgb, var(--bx-warm) 55%, transparent) 0%, transparent 58%),
+    repeating-linear-gradient(0deg,  color-mix(in srgb, var(--bx-line) 26%, transparent) 0 1px, transparent 1px 26px),
+    repeating-linear-gradient(90deg, color-mix(in srgb, var(--bx-line) 26%, transparent) 0 1px, transparent 1px 26px),
+    var(--bx-surface);
+  padding: 1.5rem 1.75rem 1.25rem;
+  margin-bottom: 1.4rem;
+  box-shadow: var(--bx-shadow);
+  overflow: hidden;
+}
+
+.bx-eyebrow {
+  font-family: var(--bx-sans);
+  font-size: .66rem;
+  font-weight: 650;
+  letter-spacing: .2em;
+  text-transform: uppercase;
+  /* accent-deep, not accent: this sits on the masthead's warm gradient rather
+     than on plain paper, where --bx-accent falls to about 4.4:1. */
+  color: var(--bx-accent-deep);
+  margin: 0 0 .5rem;
+}
+
+.bx-title {
+  font-family: var(--bx-serif);
+  font-size: clamp(1.75rem, 3vw, 2.45rem);
+  line-height: 1.1;
+  font-weight: 600;
+  color: var(--bx-ink);
+  margin: 0 0 .45rem;
+  letter-spacing: -0.018em;
+}
+
+.bx-sub {
+  font-size: .95rem;
+  line-height: 1.55;
+  color: var(--bx-ink-2);
+  max-width: 68ch;
+  margin: 0;
+}
+
+.bx-status {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 1.75rem;
+  margin-top: 1.15rem;
+  padding-top: .9rem;
+  border-top: 1px solid var(--bx-line-soft);
+}
+
+.bx-status__item { display: flex; flex-direction: column; gap: .18rem; padding: .1rem 0; }
+
+.bx-status__key {
+  font-size: .6rem;
+  font-weight: 650;
+  letter-spacing: .16em;
+  text-transform: uppercase;
+  color: var(--bx-ink-3);
+}
+
+.bx-status__val {
+  font-family: var(--bx-mono);
+  font-size: .82rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--bx-ink);
+}
+
+.bx-dot {
+  display: inline-block;
+  width: .5rem; height: .5rem;
+  border-radius: 50%;
+  margin-right: .4rem;
+  vertical-align: baseline;
+}
+.bx-dot--on   { background: var(--bx-ok);     box-shadow: 0 0 0 3px color-mix(in srgb, var(--bx-ok) 18%, transparent); }
+.bx-dot--idle { background: var(--bx-sand);   box-shadow: 0 0 0 3px color-mix(in srgb, var(--bx-sand) 22%, transparent); }
+.bx-dot--warn { background: var(--bx-warn);   box-shadow: 0 0 0 3px color-mix(in srgb, var(--bx-warn) 18%, transparent); }
+
+/* --------------------------------------------------------------------------
+   Section headers
+   -------------------------------------------------------------------------- */
+.bx-section {
+  display: flex;
+  align-items: baseline;
+  gap: .75rem;
+  margin: 1.9rem 0 .9rem;
+  padding-bottom: .5rem;
+  border-bottom: 1px solid var(--bx-line);
+}
+
+.bx-section__num {
+  font-family: var(--bx-mono);
+  font-size: .72rem;
+  font-weight: 600;
+  /* accent-deep, not accent. The chip fill is a 26 % sky tint -- already
+     diluted, because at full strength it reaches only 2.9:1 against accent
+     text -- but 26 % still left --bx-accent at 4.20:1, under AA. accent-deep
+     on the same fill is 5.88:1. */
+  color: var(--bx-accent-deep);
+  background: color-mix(in srgb, var(--bx-accent-soft) 26%, transparent);
+  border: 1px solid color-mix(in srgb, var(--bx-accent) 40%, transparent);
+  border-radius: 2px;
+  padding: .1rem .38rem;
+  letter-spacing: .04em;
+  flex: none;
+}
+
+.bx-section__title {
+  font-family: var(--bx-serif);
+  font-size: 1.12rem;
+  font-weight: 600;
+  color: var(--bx-ink);
+  margin: 0;
+  letter-spacing: -0.01em;
+}
+
+.bx-section__note {
+  font-size: .78rem;
+  color: var(--bx-ink-3);
+  margin-left: auto;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+/* --------------------------------------------------------------------------
+   Metric tiles
+   -------------------------------------------------------------------------- */
+.bx-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: .7rem;
+  margin: .2rem 0 .6rem;
+}
+
+.bx-tile {
+  border: 1px solid var(--bx-line);
+  border-left: 2px solid var(--bx-accent-mid);
+  border-radius: var(--bx-radius);
+  background: var(--bx-surface);
+  padding: .7rem .85rem .75rem;
+  min-width: 0;
+}
+
+.bx-tile__key {
+  font-size: .61rem;
+  font-weight: 650;
+  letter-spacing: .15em;
+  text-transform: uppercase;
+  color: var(--bx-ink-3);
+  margin-bottom: .3rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.bx-tile__val {
+  font-family: var(--bx-mono);
+  font-size: 1.45rem;
+  line-height: 1.12;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: var(--bx-ink);
+  letter-spacing: -0.02em;
+}
+
+.bx-tile__val small {
+  font-size: .58em;
+  font-weight: 500;
+  color: var(--bx-ink-3);
+  margin-left: .15rem;
+  letter-spacing: 0;
+}
+
+.bx-tile__foot {
+  font-size: .68rem;
+  color: var(--bx-ink-3);
+  margin-top: .3rem;
+  font-variant-numeric: tabular-nums;
+}
+
+/* --------------------------------------------------------------------------
+   Figures
+   -------------------------------------------------------------------------- */
+[data-testid="stImage"] { border-radius: var(--bx-radius); overflow: hidden; }
+
+[data-testid="stImage"] img {
+  border: 1px solid var(--bx-line);
+  border-radius: var(--bx-radius);
+  background: var(--bx-surface-sunk);
+  display: block;
+}
+
+.bx-figcap {
+  font-size: .76rem;
+  line-height: 1.45;
+  color: var(--bx-ink-3);
+  margin: .45rem 0 1rem;
+  padding-left: .1rem;
+}
+.bx-figcap b {
+  color: var(--bx-ink-2);
+  font-weight: 650;
+  font-family: var(--bx-sans);
+  letter-spacing: .02em;
+}
+
+.bx-legend {
+  display: flex;
+  align-items: center;
+  gap: .55rem;
+  font-family: var(--bx-mono);
+  font-size: .72rem;
+  color: var(--bx-ink-3);
+  font-variant-numeric: tabular-nums;
+  margin: .1rem 0 .8rem;
+}
+.bx-legend__bar {
+  flex: 1;
+  height: 10px;
+  border: 1px solid var(--bx-line);
+  border-radius: 2px;
+}
+
+/* --------------------------------------------------------------------------
+   Panels, notes and key/value blocks
+   -------------------------------------------------------------------------- */
+[data-testid="stVerticalBlockBorderWrapper"] > div > [data-testid="stVerticalBlock"] {
+  gap: .65rem;
+}
+
+.bx-note {
+  border: 1px solid var(--bx-line);
+  border-left: 3px solid var(--bx-accent-mid);
+  border-radius: var(--bx-radius);
+  background: var(--bx-surface-warm);
+  padding: .7rem .9rem;
+  font-size: .82rem;
+  line-height: 1.55;
+  color: var(--bx-ink-2);
+  margin: .3rem 0 .9rem;
+}
+.bx-note--warn  { border-left-color: var(--bx-warn); }
+.bx-note--alert { border-left-color: var(--bx-alert); }
+.bx-note b { color: var(--bx-ink); font-weight: 650; }
+
+.bx-kv {
+  display: grid;
+  grid-template-columns: minmax(140px, max-content) 1fr;
+  gap: .05rem 1.1rem;
+  font-size: .8rem;
+  border: 1px solid var(--bx-line);
+  border-radius: var(--bx-radius);
+  background: var(--bx-surface);
+  padding: .8rem 1rem;
+}
+.bx-kv dt {
+  color: var(--bx-ink-3);
+  padding: .28rem 0;
+  border-bottom: 1px solid var(--bx-line-soft);
+}
+.bx-kv dd {
+  margin: 0;
+  padding: .28rem 0;
+  font-family: var(--bx-mono);
+  font-size: .78rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--bx-ink);
+  border-bottom: 1px solid var(--bx-line-soft);
+  word-break: break-word;
+}
+.bx-kv dt:last-of-type, .bx-kv dd:last-of-type { border-bottom: 0; }
+
+/* --------------------------------------------------------------------------
+   Sidebar - the instrument control panel
+   -------------------------------------------------------------------------- */
+[data-testid="stSidebar"] {
+  background: var(--bx-surface-warm);
+  border-right: 1px solid var(--bx-line);
+}
+
+[data-testid="stSidebar"] .stMainBlockContainer,
+[data-testid="stSidebarUserContent"] { padding-top: 1.4rem; }
+
+.bx-panel-title {
+  font-family: var(--bx-sans);
+  font-size: .63rem;
+  font-weight: 700;
+  letter-spacing: .18em;
+  text-transform: uppercase;
+  /* accent-deep for the same reason as .bx-eyebrow: the sidebar fill is warmer
+     than the page, and --bx-accent only manages 4.3:1 against it. */
+  color: var(--bx-accent-deep);
+  padding-bottom: .4rem;
+  margin: 1.1rem 0 .55rem;
+  border-bottom: 1px solid var(--bx-line);
+}
+.bx-panel-title:first-child { margin-top: 0; }
+
+[data-testid="stSidebar"] label p {
+  font-size: .8rem !important;
+  font-weight: 550;
+  color: var(--bx-ink-2);
+}
+
+[data-testid="stSidebar"] [data-testid="stWidgetLabel"] { margin-bottom: .15rem; }
+
+/* --------------------------------------------------------------------------
+   Widgets
+   -------------------------------------------------------------------------- */
+.stButton > button,
+.stDownloadButton > button,
+.stFormSubmitButton > button {
+  font-family: var(--bx-sans);
+  font-size: .82rem;
+  font-weight: 600;
+  letter-spacing: .03em;
+  border-radius: var(--bx-radius);
+  border: 1px solid var(--bx-line-strong);
+  transition: background .14s ease, border-color .14s ease, color .14s ease;
+}
+
+/* Primary buttons.
+   Streamlit >= ~1.39 dropped the bare kind="..." attribute from the button and
+   exposes the variant as data-testid="stBaseButton-<kind>" instead. Matching
+   only kind= silently stopped applying, which left "Run segmentation" with
+   Streamlit's own default label colour on our accent fill -- grey on steel,
+   about 1.6:1. Both spellings are listed so the rule survives either version;
+   an unmatched selector costs nothing.
+   Contrast: #FFFFFF on #4A7396 = 5.0:1, on the #3A5C79 hover = 7.0:1. In dark
+   mode the fill is the pale #AACDDC, so the label has to invert to ink:
+   #10171F on #AACDDC = 10.7:1. */
+.stFormSubmitButton > button[kind="primaryFormSubmit"],
+.stButton > button[kind="primary"],
+.stFormSubmitButton > button[data-testid="stBaseButton-primaryFormSubmit"],
+.stButton > button[data-testid="stBaseButton-primary"] {
+  background: var(--bx-accent);
+  border-color: var(--bx-accent-deep);
+  color: #FFFFFF;
+}
+.stFormSubmitButton > button[kind="primaryFormSubmit"]:hover,
+.stButton > button[kind="primary"]:hover,
+.stFormSubmitButton > button[data-testid="stBaseButton-primaryFormSubmit"]:hover,
+.stButton > button[data-testid="stBaseButton-primary"]:hover {
+  background: var(--bx-accent-deep);
+  border-color: var(--bx-accent-deep);
+  color: #FFFFFF;
+}
+/* The label colour is a property of the fill, not of the theme's text colour,
+   so it is pinned rather than left to inherit. */
+.stFormSubmitButton > button[kind="primaryFormSubmit"] p,
+.stButton > button[kind="primary"] p,
+.stFormSubmitButton > button[data-testid="stBaseButton-primaryFormSubmit"] p,
+.stButton > button[data-testid="stBaseButton-primary"] p { color: inherit; }
+
+:root[data-theme="dark"] .stFormSubmitButton > button[kind="primaryFormSubmit"],
+:root[data-theme="dark"] .stButton > button[kind="primary"],
+:root[data-theme="dark"] .stFormSubmitButton > button[data-testid="stBaseButton-primaryFormSubmit"],
+:root[data-theme="dark"] .stButton > button[data-testid="stBaseButton-primary"] { color: #10171F; }
+
+[data-testid="stFileUploaderDropzone"] {
+  border: 1px dashed var(--bx-line-strong);
+  border-radius: var(--bx-radius);
+  background: var(--bx-surface);
+  transition: border-color .14s ease, background .14s ease;
+}
+[data-testid="stFileUploaderDropzone"]:hover {
+  border-color: var(--bx-accent);
+  background: var(--bx-surface-warm);
+}
+
+/* Tabs read as a journal contents rule rather than browser chrome. */
+[data-testid="stTabs"] [role="tablist"] {
+  gap: .2rem;
+  border-bottom: 1px solid var(--bx-line);
+}
+[data-testid="stTabs"] [role="tab"] {
+  font-family: var(--bx-sans);
+  font-size: .78rem;
+  font-weight: 620;
+  letter-spacing: .09em;
+  text-transform: uppercase;
+  color: var(--bx-ink-3);
+  padding: .5rem .95rem;
+}
+[data-testid="stTabs"] [role="tab"][aria-selected="true"] { color: var(--bx-accent); }
+[data-testid="stTabs"] [role="tab"]:hover { color: var(--bx-ink); }
+
+[data-testid="stExpander"] details {
+  border: 1px solid var(--bx-line);
+  border-radius: var(--bx-radius);
+  background: var(--bx-surface);
+}
+[data-testid="stExpander"] summary { font-size: .84rem; font-weight: 600; color: var(--bx-ink-2); }
+
+/* Tables: tabular figures, quiet rules, serif-free for density. */
+[data-testid="stDataFrame"] { border: 1px solid var(--bx-line); border-radius: var(--bx-radius); }
+[data-testid="stDataFrame"] * { font-variant-numeric: tabular-nums; }
+
+[data-testid="stMetric"] {
+  border: 1px solid var(--bx-line);
+  border-radius: var(--bx-radius);
+  background: var(--bx-surface);
+  padding: .6rem .8rem;
+}
+[data-testid="stMetricValue"] { font-family: var(--bx-mono); font-variant-numeric: tabular-nums; }
+
+[data-testid="stProgress"] > div > div > div { background: var(--bx-accent); }
+
+hr { border-color: var(--bx-line); }
+
+/* --------------------------------------------------------------------------
+   Wide content must scroll inside itself, never the page.
+   -------------------------------------------------------------------------- */
+.bx-scroll { overflow-x: auto; max-width: 100%; }
+
+@media (max-width: 720px) {
+  .bx-masthead { padding: 1.15rem 1.1rem 1rem; }
+  .bx-status { gap: 0 1.1rem; }
+  .bx-kv { grid-template-columns: 1fr; }
+  .bx-kv dt { border-bottom: 0; padding-bottom: 0; }
+}

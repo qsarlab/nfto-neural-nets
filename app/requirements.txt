@@ -1,0 +1,21 @@
+# Battery XCT Particle Analyser -- runtime dependencies.
+#
+# Lower bounds are the versions the app is developed and tested against; the
+# upper bounds guard against the next major release changing an API we rely on.
+#
+# Note on what is deliberately absent: `segmentation-models`, `efficientnet`,
+# `image-classifiers`, `Keras-Applications` and `albumentations` were needed by
+# earlier versions. The two custom symbols baked into the weights file (`swish`
+# and `FixedDropout`) are now registered directly against Keras 3 in
+# `batseg/inference.py`, and the single padding transform is a two-line call to
+# `cv2.copyMakeBorder`, so those five packages -- none of which still receive
+# updates -- are no longer installed.
+
+streamlit>=1.45,<2
+tensorflow>=2.16,<3
+numpy>=1.26,<3
+opencv-python-headless>=4.9
+scikit-image>=0.22,<1
+scipy>=1.11
+pandas>=2.1
+matplotlib>=3.8

@@ -1,0 +1,62 @@
+name: tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  data-integrity:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: false
+      - name: Verify dataset checksums
+        working-directory: data
+        run: sha256sum --check --quiet SHA256SUMS
+
+  app:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12", "3.13"]
+
+    defaults:
+      run:
+        working-directory: app
+
+    steps:
+      # The 122 MB weights file lives in Git LFS. It is deliberately *not*
+      # fetched here: the tests that need it skip themselves, so CI stays fast
+      # and this also proves the no-LFS clone path still works.
+      - uses: actions/checkout@v4
+        with:
+          lfs: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+          cache-dependency-path: app/requirements*.txt
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt -r requirements-dev.txt
+
+      - name: Run tests
+        run: pytest -v
+
+      - name: Check the app imports and builds its layout
+        run: |
+          python - <<'PY'
+          from streamlit.testing.v1 import AppTest
+          at = AppTest.from_file("app.py", default_timeout=120)
+          at.run()
+          # Without the weights the app must fail gracefully, not crash.
+          assert not at.exception, at.exception
+          print("app rendered; sidebar widgets:", len(at.sidebar.selectbox))
+          PY

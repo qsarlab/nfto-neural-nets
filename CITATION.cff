@@ -1,0 +1,62 @@
+cff-version: 1.2.0
+message: "If you use this code, data or model, please cite the article below."
+title: "nfto-neural-nets: U-Net and SAM 2.1 segmentation of NFTO cathode nano-XCT slices"
+type: software
+authors:
+  - given-names: Filip
+    family-names: Stoliński
+    affiliation: "QSAR Lab Ltd., Gdańsk, Poland"
+  - given-names: Ehrenfried
+    family-names: Zschech
+    affiliation: "Brandenburg University of Technology Cottbus-Senftenberg, Cottbus, Germany"
+  - given-names: Kristina
+    family-names: Kutukova
+    affiliation: "PVA Vision GmbH"
+  - given-names: Mateusz
+    family-names: Bednarski
+    affiliation: "QSAR Lab Ltd., Gdańsk, Poland"
+  - given-names: Jakub
+    family-names: Nurkiewicz
+    affiliation: "QSAR Lab Ltd., Gdańsk, Poland"
+  - given-names: Alicja
+    family-names: Mikołajczyk
+    affiliation: "QSAR Lab Ltd., Gdańsk, Poland"
+  - given-names: Rafał
+    family-names: Grochowski
+  - given-names: Maciej
+    family-names: Gromelski
+    affiliation: "QSAR Lab Ltd., Gdańsk, Poland"
+    email: m.gromelski@qsarlab.com
+repository-code: "https://github.com/qsarlab/nfto-neural-nets"
+license:
+  - MIT
+  - CC-BY-4.0
+  - PolyForm-Noncommercial-1.0.0
+keywords:
+  - sodium-ion batteries
+  - nano-XCT
+  - image segmentation
+  - U-Net
+  - Segment Anything Model
+preferred-citation:
+  type: article
+  title: "Nano-scale NFTO cathode microstructure based on AI-assisted segmentation of nano-XCT slices"
+  status: submitted
+  year: 2026
+  authors:
+    - given-names: Filip
+      family-names: Stoliński
+    - given-names: Ehrenfried
+      family-names: Zschech
+    - given-names: Kristina
+      family-names: Kutukova
+    - given-names: Mateusz
+      family-names: Bednarski
+    - given-names: Jakub
+      family-names: Nurkiewicz
+    - given-names: Alicja
+      family-names: Mikołajczyk
+    - given-names: Rafał
+      family-names: Grochowski
+    - given-names: Maciej
+      family-names: Gromelski

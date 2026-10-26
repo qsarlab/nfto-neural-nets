@@ -1,0 +1,1274 @@
+================================================================================
+BATTERY XCT PARTICLE ANALYSER - SUMMARY OF CHANGES
+================================================================================
+
+Date:            2026-07-27
+Baseline:        commit e4ad72e "Initial commit with Git LFS"
+Scope requested: (1) fix a Streamlit deprecation warning
+                 (2) verify logic and code, fix what needs fixing
+                 (3) propose and make improvements
+                 (4) rebuild the frontend on a supplied colour palette
+                 (5) write a full README with local install instructions
+
+Starting point:  one 206-line app.py, an 8-line requirements.txt, no tests,
+                 no README.
+Result:          ~4,500 lines across an importable library, a Streamlit UI,
+                 200 tests, a validation script, CI, and documentation.
+
+--------------------------------------------------------------------------------
+CONTENTS
+--------------------------------------------------------------------------------
+  0.  IMPORTANT: your old results are not comparable to new ones
+  1.  File inventory
+  2.  The reported deprecation warning
+  3.  Correctness bugs found and fixed
+  4.  Dependency reduction
+  5.  New capabilities
+  6.  Frontend rebuild
+  7.  Model performance and preprocessing (with two corrections)
+  8.  Test suite
+  9.  Repository and documentation
+ 10.  Deliberately not done
+ 11.  Suggested next steps
+
+
+================================================================================
+0. IMPORTANT: YOUR OLD RESULTS ARE NOT COMPARABLE TO NEW ONES
+================================================================================
+
+Several of the fixes below change the numbers the app produces. This is the
+point of them - the old numbers were wrong - but it means any measurement
+already taken from the previous version must be regenerated, not merged with
+new output.
+
+Specifically, for the same input image you should expect:
+
+  * FEWER particles. Mirror images created by edge padding were previously
+    counted as real particles (see 3.1).
+  * DIFFERENT areas. Area is now a pixel count, not the polygon area of a
+    traced contour, and interior holes are handled explicitly (see 3.5).
+  * DIFFERENT eccentricity. The old column was the axis ratio b/a, so circles
+    scored 1.0. They now score 0.0 (see 3.3).
+  * A GENUINELY DIFFERENT convexity column. It used to be a duplicate of
+    solidity (see 3.2).
+  * DIFFERENT orientation values and a different convention (see 3.4).
+  * MORE particles at the small end. The old code silently discarded any
+    particle whose contour had fewer than 5 points (see 3.6).
+
+If you have published or circulated numbers from the previous version, the
+eccentricity and convexity columns in particular were incorrect as defined.
+
+One further note on preprocessing. An intermediate revision of this work shipped
+a full min-max stretch as the default intensity conversion; that has been
+reverted to the legacy 16-bit-to-8-bit conversion the current weights were
+trained on (see 3.7 and 7). Any results produced by that intermediate revision
+used a different model input distribution and must not be pooled with results
+from this one. Every export now records the conversion mode, so which is which
+can be checked rather than guessed.
+
+
+================================================================================
+1. FILE INVENTORY
+================================================================================
+
+NEW - library (importable without Streamlit)
+  batseg/__init__.py               23   package docstring, version
+  batseg/config.py                190   paths, model contract, defaults, palette
+  batseg/imaging.py               253   bit-depth aware decode + intensity conversion
+  batseg/inference.py             263   model load, preprocess, padded/tiled predict
+  batseg/morphometry.py           270   labelling and shape descriptors
+  batseg/provenance.py            175   preprocessing record, methods prose, metadata
+  batseg/visuals.py               265   overlays, label maps, heat maps, scale bar
+  batseg/theme.py                 166   CSS injection, HTML builders, chart fields
+
+NEW - interface and assets
+  assets/styles.css               601   full interface stylesheet, light + dark
+  .streamlit/config.toml           58   Streamlit theme tokens
+
+NEW - tests (200 tests)
+  tests/test_imaging.py           256   22 tests
+  tests/test_inference.py         201   18 tests
+  tests/test_morphometry.py       256   17 tests
+  tests/test_preprocessing_contract.py  157   17 tests
+  tests/test_theme.py             316   58 tests
+  tests/test_visuals.py           184   19 tests
+  tests/test_config_toml.py        87    8 tests
+  tests/test_app_controls.py      190   41 tests (parametrised per control)
+
+NEW - tooling and docs
+  scripts/validate.py             106   reproduces the sensitivity analysis
+  .github/workflows/tests.yml      47   CI on Python 3.11 / 3.12 / 3.13
+  README.md                         -   install, usage, descriptors, validated
+                                        model performance
+  docs/preprocessing_validation.md  -   exploratory preprocessing sensitivity
+                                        analysis, kept out of the main README
+  LICENSE                           -   PolyForm Noncommercial 1.0.0
+  requirements-dev.txt              4   pytest
+  CHANGES.txt                       -   this file
+
+MODIFIED
+  app.py                   206 -> 1021   rewritten as UI only; all science moved
+                                        into batseg/
+  requirements.txt           8 -> 21    5 packages removed, 2 added, bounds added
+  .gitignore                13 -> 30    test caches, editor dirs, .claude/,
+                                        un-ignored .streamlit/ (the theme must
+                                        ship), ignore only .streamlit/secrets.toml
+  .gitattributes             1 ->  12   line-ending normalisation + binary types
+
+UNCHANGED
+  best_battery_unet_1.keras             the weights file was not touched
+  Nowe_maski_02_07/ -> sample_data/     renamed, English, reduced to 20 pairs
+
+
+================================================================================
+2. THE REPORTED DEPRECATION WARNING
+================================================================================
+
+Reported:
+  "Please replace `use_container_width` with `width`.
+   `use_container_width` will be removed after 2025-12-31."
+
+Five call sites in the old app.py used it:
+
+  line 174   st.image(img_padded,    use_container_width=True)
+  line 177   st.image(pred_mask_2d,  use_container_width=True, clamp=True)
+  line 180   st.image(overlay,       use_container_width=True)
+  line 192   st.image(segments_img,  use_container_width=True)
+  line 197   st.dataframe(df,        use_container_width=True)
+
+All now pass width="stretch". The same token is used on the new
+download_button and chart calls. Verified: a repository-wide grep for
+use_container_width returns nothing outside venv/.
+
+Note: st.image and st.dataframe have different defaults in the new API
+(st.image defaults to "content", st.dataframe to "stretch"), so the parameter
+is passed explicitly everywhere rather than relied on implicitly.
+
+
+================================================================================
+3. CORRECTNESS BUGS FOUND AND FIXED
+================================================================================
+
+These were found by reading the code against the model's actual behaviour and
+by scoring predictions against the reference masks shipped in the repository.
+Each is now covered by a regression test.
+
+--------------------------------------------------------------------------------
+3.1  Edge padding was never removed before measurement   [MOST SERIOUS]
+--------------------------------------------------------------------------------
+Old behaviour:
+  val_pad = A.Compose([A.PadIfNeeded(512, 512, border_mode=cv2.BORDER_REFLECT)])
+  padded    = val_pad(image=img_rgb)['image']
+  pred      = model.predict(...)
+  pred_mask = (squeeze(pred) > 0.5) * 255
+  calc_params(pred_mask_2d)          # <- measured on the PADDED mask
+
+Your slices are 488 x 512, so PadIfNeeded added 12 px of mirrored image to the
+left and right edges. Those mirrored strips contain mirrored particles. They
+were segmented, labelled, measured, and reported as if they were real.
+
+Consequences: inflated particle counts, a spurious population of half-particles
+along both vertical edges, and corrupted area-fraction and size statistics.
+
+Fix: inference.pad_to_valid() returns a PadBox recording exactly where the
+original image sits inside the padded canvas, and PadBox.crop() removes the
+padding from the probability map before anything is thresholded or measured.
+
+Test: test_inference.py::test_crop_undoes_padding_exactly
+      test_inference.py::test_padding_is_centred_like_the_training_transform
+
+--------------------------------------------------------------------------------
+3.2  "Convexity" was an exact duplicate of "Solidity"
+--------------------------------------------------------------------------------
+Old code:
+  solidity  = area / hull_area if hull_area != 0 else 0
+  convexity = area / hull_area if hull_area != 0 else 0      # identical
+
+Two columns in the results table always held the same number. One of the two
+descriptors was effectively missing from the output.
+
+Convexity is a PERIMETER ratio and measures boundary roughness:
+  convexity = convex-hull perimeter / perimeter
+Solidity is an AREA ratio and measures concavity:
+  solidity  = area / convex-hull area
+
+They answer different questions. A disc with a finely crenellated edge is
+almost convex in area (solidity 0.95) but very rough in outline
+(convexity 0.68) - the old code could not distinguish that from a smooth,
+deeply-lobed particle.
+
+Fix: convexity now uses the Crofton perimeter of the convex image.
+
+Test: test_morphometry.py::test_convexity_and_solidity_measure_different_things
+      (asserts solidity > 0.93 while convexity < 0.75 on such a shape)
+
+--------------------------------------------------------------------------------
+3.3  "Eccentricity" was the axis ratio, not eccentricity
+--------------------------------------------------------------------------------
+Old code:
+  _, (MA, ma), angle = cv2.fitEllipse(cnt)
+  eccentricity = ma / MA if MA != 0 else 0
+
+This is b/a (or a/b, depending on which axis OpenCV returned first - see 3.4).
+A circle scored 1.0. Eccentricity of a circle is 0.
+
+Correct definition:  e = sqrt(1 - (b/a)^2),  0 = circle, -> 1 = elongated.
+
+The reported values were therefore not eccentricity, were not on the
+conventional scale, and ran in the opposite direction to the standard measure.
+Anyone comparing them against literature values would have drawn the wrong
+conclusion.
+
+Fix: taken from scikit-image regionprops, which computes it from the second
+central moments.
+
+Test: test_morphometry.py::test_disc_is_circular_and_not_eccentric
+      test_morphometry.py::test_eccentricity_follows_the_ellipse_definition
+      (a 2:1 ellipse must give sqrt(1 - 0.25) = 0.866)
+
+--------------------------------------------------------------------------------
+3.4  "Orientation" relied on an unguaranteed axis ordering
+--------------------------------------------------------------------------------
+Old code:
+  _, (MA, ma), angle = cv2.fitEllipse(cnt)
+  orientation = angle if MA > ma else angle + 90
+
+cv2.fitEllipse returns the bounding rotated rectangle as (centre, (w, h),
+angle). Which of w and h is the major axis is not guaranteed, and `angle` is
+defined relative to that rectangle, so the "+90 if the other one is bigger"
+correction is a guess at OpenCV's internal convention rather than a derivation.
+The output range was also not well defined.
+
+Fix: orientation is now derived from the second central moments (via
+regionprops) and mapped to a documented range:
+
+  orientation_deg = (degrees(theta_skimage) - 90) mod 180
+
+giving [0, 180) degrees, 0 = horizontal, 90 = vertical, increasing
+anticlockwise as displayed. This is well defined regardless of axis ordering.
+
+Test: test_morphometry.py::test_orientation_is_measured_from_the_horizontal
+      test_morphometry.py::test_orientation_stays_within_half_turn
+      (five ellipses at known angles, checked to within 3 degrees)
+
+--------------------------------------------------------------------------------
+3.5  "Area" was polygon area, and interior holes were ignored
+--------------------------------------------------------------------------------
+Old code:
+  contours, _ = cv2.findContours(thresh, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+  area = cv2.contourArea(cnt)
+
+Two separate problems:
+
+  a) cv2.contourArea computes the area of the polygon through the contour's
+     vertices, which lie on pixel CENTRES. For a pixelated blob this is a
+     systematic underestimate of the pixel count - roughly half a pixel around
+     the whole perimeter. It is worst for small particles, precisely where
+     relative error matters most.
+
+  b) RETR_EXTERNAL discards inner contours, so a particle with a void was
+     measured as if solid, with no indication that a void existed.
+
+Fix: area is the pixel count. Hole handling is now an explicit, documented
+choice ("Fill interior holes" in the sidebar), and the number of enclosed holes
+is reported as its own column. Critically, when hole filling is on it happens
+ONCE, before labelling, so area, moments and perimeter all describe the same
+binary region - they cannot disagree with each other.
+
+Test: test_morphometry.py::test_rectangle_area_is_exact_pixel_count
+      test_morphometry.py::test_holes_are_filled_or_counted
+
+--------------------------------------------------------------------------------
+3.6  Particles with fewer than 5 contour points were silently discarded
+--------------------------------------------------------------------------------
+Old code:
+  if area > 10 and len(cnt) >= 5:
+      valid_segments.append((area, cnt))
+
+The `len(cnt) >= 5` condition exists because cv2.fitEllipse needs at least five
+points. But it was applied as a filter on the RESULTS, not handled as a
+limitation of one descriptor. Any particle whose simplified contour had four or
+fewer vertices - a small rectangle, for instance - was dropped from the table
+entirely even though it passed the area threshold. Silent data loss, biased
+against small and simple shapes.
+
+Fix: the only size filter is the documented, user-controlled minimum area.
+No descriptor's implementation detail removes particles from the results.
+
+--------------------------------------------------------------------------------
+3.7  The 16-bit-to-8-bit conversion was implicit and not user-selectable
+--------------------------------------------------------------------------------
+Old code:
+  img_bgr = cv2.imdecode(np_image, cv2.IMREAD_COLOR)
+
+Your own data (now sample_data/*/images/) is 16-bit PNG occupying
+roughly 13,000-29,700 of the available 65,535. IMREAD_COLOR narrows 16-bit
+input to 8 bits with a right shift (v >> 8), which maps that data into a grey
+band of roughly 50-116 out of 255. Decoding and conversion happened in one call,
+so the user could neither see nor change the transformation.
+
+Fix: the two steps are now separate. imaging.decode() uses IMREAD_UNCHANGED and
+preserves the source bit depth; imaging.normalise() then applies an explicit,
+user-selectable conversion. Four modes are offered; see section 7 for how they
+score against the reference masks.
+
+  CORRECTED IN A LATER PASS. The first version of this entry was headed
+  "16-bit images were silently mangled" and set the default to a full min-max
+  stretch, on the grounds that it scored higher on the 100 reference slices.
+  That was the wrong conclusion. The right shift is not a defect: it is the
+  transformation the shipped weights were TRAINED under, so it is what the
+  network saw in training, and a mode comparison at fixed weights cannot
+  overturn that.
+
+  The previous pipeline performed an implicit 16-bit-to-8-bit conversion. This
+  transformation matches the preprocessing used to train the current model and
+  remains the recommended default for these weights. Bit-depth-aware decoding is
+  retained so that preprocessing is explicit and user-selectable. Alternative
+  normalisation modes may improve results for some image distributions, but they
+  require separate validation.
+
+  A separate training run using 16-bit-aware preprocessing did not improve on
+  these weights and slightly reduced the evaluation metrics.
+
+  The default is therefore back to the legacy conversion, and the recommendation
+  now lives in the model contract (config.MODEL_CONTRACTS) rather than being a
+  free-floating UI default, so a future model can declare a different one. The
+  mode key is spelled "legacy_8bit"; it was called "truncate" in the first pass,
+  and that name is no longer accepted. See section 7 for the numbers.
+
+An intensity-histogram panel was added to the UI showing the raw distribution
+with the chosen window marked, so the conversion is visible rather than silent.
+
+Test: test_imaging.py::test_sixteen_bit_depth_is_detected_not_truncated
+      test_imaging.py::test_decoder_preserves_the_source_bit_depth_before_any_conversion
+      test_imaging.py::test_legacy_8bit_reproduces_the_original_right_shift
+      test_imaging.py::test_legacy_8bit_maps_known_values_to_known_results
+      test_imaging.py::test_legacy_8bit_is_deterministic
+      test_preprocessing_contract.py (the whole file)
+      (the legacy mode is asserted bit-identical to the old IMREAD_COLOR path,
+      because the current weights depend on it being exact)
+
+--------------------------------------------------------------------------------
+3.8  Images not a multiple of 32 px crashed the network
+--------------------------------------------------------------------------------
+The U-Net concatenates encoder and decoder feature maps across five pooling
+stages, so each side length must be divisible by 2^5 = 32. The old padding only
+guaranteed a MINIMUM of 512 x 512; it did nothing for an image already larger
+than that. A 600 x 700 upload reached the model with shapes the decoder cannot
+concatenate and raised an opaque tensor-shape error.
+
+Fix: pad_to_valid() pads to at least 512 AND up to the next multiple of 32,
+whichever is larger, on both axes.
+
+Test: test_inference.py::test_padding_reaches_a_valid_input_size (parametrised
+      over six awkward shapes)
+      test_inference.py::test_non_multiple_of_32_input_does_not_crash
+      (600 x 431 through the real model)
+
+--------------------------------------------------------------------------------
+3.9  Undecodable uploads crashed with an opaque error
+--------------------------------------------------------------------------------
+Old code:
+  img_bgr = cv2.imdecode(np_image, cv2.IMREAD_COLOR)
+  img_rgb = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2RGB)     # img_bgr may be None
+
+cv2.imdecode returns None for anything it cannot read. The next line then threw
+a cv2 error about an unsupported argument type, which tells the user nothing.
+
+Fix: imaging.decode() raises ImageDecodeError with a message naming the
+supported formats. In batch mode a bad file is reported and skipped; the rest
+of the stack still runs. Inference failures (for example on an oversized image)
+are caught per file too, with a message pointing at the tiled-inference option.
+
+Test: test_imaging.py::test_undecodable_payload_raises_a_clear_error
+
+--------------------------------------------------------------------------------
+3.10 Aspect ratio was rotation-dependent
+--------------------------------------------------------------------------------
+Old code:
+  _, _, w, h = cv2.boundingRect(cnt)
+  aspect_ratio = float(w) / h
+
+boundingRect is AXIS-ALIGNED, so this measured the bounding box, not the
+particle. The identical particle rotated 45 degrees gives a different number.
+It also divides by h without a zero guard, unlike the other descriptors in the
+same function.
+
+Fix: aspect_ratio = major axis / minor axis of the equivalent ellipse. This is
+>= 1 by construction and invariant to rotation. Extent (area / bounding-box
+area) is reported separately for anyone who does want the box-based measure.
+
+--------------------------------------------------------------------------------
+3.11 Results were drawn on the mask, not the micrograph
+--------------------------------------------------------------------------------
+Old code:
+  img_color = cv2.cvtColor(img_mask, cv2.COLOR_GRAY2RGB)
+  ... cv2.drawContours(img_color, ...) ...
+
+Segment outlines and labels were drawn on the binary mask. That makes it
+impossible to judge the segmentation, because the thing you need to compare it
+against - the actual greyscale image - is not in the picture.
+
+Fix: all overlays render on the normalised micrograph. Three styles are
+offered; "Outlines" keeps the greyscale fully visible and is the right choice
+for a figure.
+
+--------------------------------------------------------------------------------
+3.12 Icon font clobbered by the new stylesheet    [INTRODUCED HERE, THEN FIXED]
+--------------------------------------------------------------------------------
+This one was my own regression, reported from a screenshot showing the literal
+text "keyboard_double_arrow_right" where the sidebar collapse button should be.
+
+Cause: the base typography rule was written as
+
+  html, body, [class*="st-"], .stApp { font-family: var(--bx-sans); }
+
+Streamlit renders icons as Material Symbols LIGATURES - the span's text content
+really is the string "keyboard_double_arrow_right", and the icon font
+substitutes a glyph for it. The [class*="st-"] selector also matches the
+emotion classes on those icon spans (st-emotion-cache-xxxx). At equal
+specificity (0,1,0) the later stylesheet wins, and ours is injected into the
+body after Streamlit's own, so it replaced the icon font and the raw ligature
+name was rendered as text.
+
+Fix, in two parts:
+  a) The selector list is now just html, body, .stApp. Font-family inherits, so
+     the broad selector was never needed - and the interface, heading and code
+     faces are declared in .streamlit/config.toml, which Streamlit applies
+     without touching the icon font.
+  b) A defensive rule restores "Material Symbols Rounded" !important on icon
+     spans regardless. It matches on data-testid rather than enumerating icon
+     names, because the testid varies per widget (stIconMaterial,
+     stTextInputIcon, stNumberInputIcon, stTooltipIcon, stDialogIcon, ...).
+
+A related rule, `p, li, label, span { color: ... }`, was also repainting icon
+glyphs. Bare `span` was dropped; colour inherits anyway.
+
+Verified in a real browser, not by inspection: the app was served, driven
+headlessly, and the icon spans' computed styles read back as
+font-family "Material Symbols Rounded" with a rendered width of 23 px. The
+literal text at the sans-serif fallback would be roughly 180 px wide, so the
+width alone distinguishes a glyph from the failure mode.
+
+Tests: test_theme.py::test_no_selector_clobbers_the_material_icon_font
+       test_theme.py::test_icon_font_is_explicitly_restored
+       test_theme.py::test_bare_span_is_not_recoloured
+
+--------------------------------------------------------------------------------
+3.13 Chart palette silently discarded    [INTRODUCED HERE, THEN FIXED]
+--------------------------------------------------------------------------------
+Found while checking the server log during the icon investigation:
+
+  Config theme.chartSequentialColors should have 10 color values, but got 9.
+  Defaulting to Streamlit's default colors.
+
+Streamlit requires EXACTLY ten entries for chartSequentialColors and
+chartDivergingColors; any other count is rejected wholesale and the built-in
+palette is used instead. The supplied nine were therefore never applied - the
+charts had been falling back to Streamlit's default colours the whole time,
+with only a terminal log line to say so.
+
+Fixed by generating exactly ten stops as even samples of
+batseg.visuals.BRAND_COLORMAP, so Streamlit's charts and the app's own property
+heat maps now share one ramp. Relative luminance falls monotonically across the
+ten stops (0.785 -> 0.099), which is asserted by a test.
+
+Tests: tests/test_config_toml.py (8 tests, new file) - exact-length rule,
+       hex validity, agreement with BRAND_COLORMAP, monotonic luminance,
+       presence of a dark theme, upload limit.
+
+--------------------------------------------------------------------------------
+3.14 Sidebar controls that did not explain themselves    [FOUND BY THE USER]
+--------------------------------------------------------------------------------
+Reported: "there's a button on the sidebar, Burn in scale bar, I cannot even
+click it, it is blocked, I do not know what does it even do."
+
+Three separate failures in one control:
+
+  a) NO TOOLTIP. It was written as
+        sb.toggle("Burn in scale bar", value=True, disabled=pixel_size <= 0)
+     with no help= argument, so unlike every neighbouring control it had no "?"
+     icon and no explanation at all.
+
+  b) DISABLED SILENTLY. It is greyed out unless a voxel size is set, because
+     without one the app cannot know how long a pixel is and has nothing to
+     draw. Streamlit greys a disabled widget out but never says why, and the
+     control it depends on - Voxel size - sits in a different section at the
+     top of the sidebar, well away from it.
+
+  c) JARGON. "Burn in" means drawing the bar permanently into the image pixels
+     rather than overlaying it. That is darkroom/compositing vocabulary and
+     meant nothing to the first person to use the app.
+
+An audit prompted by the report found two further controls with no tooltip:
+"Tile size (px)" and "Colour map".
+
+Fixes:
+  * Renamed to "Draw scale bar on figures".
+  * Added a tooltip saying what it draws, that the length is rounded to a
+    1/2/5 step and labelled in micrometres, and explicitly that it needs a
+    voxel size.
+  * When it is disabled, a visible caption now renders directly beneath it:
+    "Set Voxel size under Acquisition to enable this."
+  * Tooltips added to "Tile size (px)" and "Colour map".
+
+Verified in a browser in both states: with no voxel size the toggle reports
+disabled=True and the hint is visible; after entering 0.0325 um/px it reports
+disabled=False and the hint disappears.
+
+Tests: tests/test_app_controls.py (39 tests, new file). Parses app.py and
+       asserts every sidebar input widget carries a help= tooltip of at least
+       40 characters, that any widget with disabled= explains in its tooltip
+       what it needs, that the visible hint exists, and that no label uses the
+       "burn in" jargon.
+
+--------------------------------------------------------------------------------
+3.15 Smaller annotation and colouring problems
+--------------------------------------------------------------------------------
+  * cmap(i % cmap.N) with i starting at 1 never used colour index 0, and
+    colours repeated every 20 particles with no attempt to separate neighbours.
+    Replaced with golden-ratio hue stepping, which never collides for
+    neighbouring labels and stays in a muted register matching the interface.
+
+  * Every segment was annotated with its rank number, in the same colour as its
+    contour, on a black-and-white background. In a dense field this is
+    illegible. Annotation is now limited to the N largest (default 20,
+    adjustable, 0 disables) and drawn with a contrasting halo.
+
+  * Results vanished on any widget interaction, because everything lived inside
+    the form-submit branch with no session state. Now the probability map is
+    persisted; see 5.1.
+
+--------------------------------------------------------------------------------
+3.16 "Eq. diameter" plotted as one bar labelled "undefined"    [FOUND BY THE USER]
+--------------------------------------------------------------------------------
+On the Distributions tab, the default descriptor rendered as a single full-width
+bar with the x axis reading "undefined", whatever the bin count. The bar's height
+equalled the total particle count.
+
+Cause: Vega-Lite reads "." inside a field reference as a nested-property
+accessor. The column was named from the display header, "Eq. diameter (px)", so
+the chart looked up datum["Eq"]["diameter (px)"], every row resolved to
+undefined, and all bins collapsed onto that one category and stacked. Streamlit
+emits the column name into the chart spec unescaped and derives the axis title
+from the same string, so there is nowhere in its API to escape it - confirmed by
+inspecting the generated spec: field='Eq. diameter (px)', unescaped.
+
+To be clear about what was NOT wrong: the data was fine. equivalent_diameter
+contained no NaN, and the histogram counts were correct - they were simply all
+drawn on top of each other. Nothing measured or exported was affected, and the
+particle CSV was always correct.
+
+"Eq. diameter" was the only descriptor label containing a dot, which is why this
+was the only broken plot. It hit both the histogram and the scatter plot, and
+both had it as their default axis.
+
+Fix: theme.chart_field() strips the characters Vega-Lite treats as accessors
+(".", "[", "]") from column names, applied where panel_distributions hands names
+to st.bar_chart and st.scatter_chart. Table headers and exported CSV columns are
+untouched and still read "Eq. diameter (px)"; only the chart axis now reads
+"Eq diameter (px)".
+
+Test: test_theme.py::test_chart_field_strips_vega_accessors
+      test_theme.py::test_no_descriptor_header_can_break_a_chart_axis
+      (checks every descriptor header in both unit systems, not just the one
+      that broke, so the next label added with a dot in it fails here first)
+
+
+--------------------------------------------------------------------------------
+3.17 Primary button label was grey on steel, and three more contrast failures
+                                                            [FOUND BY THE USER]
+--------------------------------------------------------------------------------
+"Run segmentation" rendered with grey text on the steel-blue fill - roughly
+1.6:1, effectively unreadable.
+
+Cause: the stylesheet coloured primary buttons through button[kind="primary"]
+and button[kind="primaryFormSubmit"]. Streamlit stopped emitting a bare kind
+attribute and now exposes the variant as data-testid="stBaseButton-<kind>"
+(confirmed in the 1.60 bundle: `data-testid":e["data-testid"]??`stBaseButton-
+${S}``). The selector still parsed, simply matched nothing, and the button fell
+back to Streamlit's own label colour on our accent fill. A dead selector is
+silent - nothing warns - which is why this survived the frontend rebuild.
+
+Fix: both spellings are now listed, so the rule holds on either version, and the
+label colour is pinned rather than inherited. #FFFFFF on #4A7396 = 5.0:1, on the
+#3A5C79 hover = 7.0:1. In dark mode the fill is the pale #AACDDC, so the label
+inverts to #10171F = 10.7:1 - that dark override existed already and was equally
+dead.
+
+That prompted a WCAG audit of every foreground/background pair the app actually
+renders, in both themes. Three further failures, all in the light theme:
+
+  --bx-ink-3            #6E7F8E -> #5D6B78
+     Figure captions, tile keys, provenance labels, inactive tab labels. Was
+     3.87:1 on paper and 3.40:1 on the sunk panel; now 5.13:1 and 4.51:1. This
+     was the worst of the three - captions carry the bit depth, the window and
+     the particle count, and a reader has to be able to check them.
+
+  .bx-eyebrow, .bx-panel-title      --bx-accent -> --bx-accent-deep
+     These sit on the masthead's warm gradient and the sidebar fill rather than
+     on plain paper, where --bx-accent drops to 4.4:1 and 4.3:1.
+
+  .bx-section__num                  --bx-accent -> --bx-accent-deep
+     The section chips ("2.1", "4.3") paint their own 26 % sky tint, so the page
+     surface is not the background. The tint was already diluted for exactly
+     this reason, but 26 % still left 4.20:1. accent-deep on the same fill is
+     5.88:1.
+
+Checked and deliberately NOT changed:
+  * --bx-ok / --bx-warn / --bx-alert are used only as status-dot fills and note
+    border-left colours, never as text. As non-text indicators they need 3:1,
+    and they clear it (4.49, 4.08, 5.11). Both also repeat information already
+    carried by an adjacent text label.
+  * --bx-line / --bx-line-soft / --bx-line-strong sit at 1.5-2.1:1. They are
+    decorative hairlines separating panels, not UI component boundaries or
+    meaningful graphics, so WCAG's non-text rule does not apply. Forcing them
+    to 3:1 would turn every panel edge into a hard rule and wreck the design.
+  * The dark theme passed every text pair unchanged (worst case 5.63:1).
+
+Test: test_theme.py::test_rendered_text_meets_wcag_aa (10 pairs x 2 themes)
+      test_theme.py::test_primary_button_label_is_readable_on_its_fill
+      test_theme.py::test_primary_button_rules_match_the_current_streamlit_dom
+      test_theme.py::test_section_number_chip_is_readable_on_its_own_tint
+      test_theme.py::test_status_indicators_are_distinguishable
+      test_theme.py::test_the_contrast_helper_agrees_with_known_values
+      The thresholds are computed from the stylesheet's own custom properties,
+      so editing a token re-runs the check. Verified to fail on the pre-fix
+      values before being committed.
+
+
+--------------------------------------------------------------------------------
+3.18 Source intensity histogram was dominated by one unexplained spike
+                                                            [FOUND BY THE USER]
+--------------------------------------------------------------------------------
+Figure 3 showed a single bar at roughly 70,000 pixels with everything else
+flattened against the axis, and nothing said what it was.
+
+It was not a plotting fault - the data really is like that. Every sample slice
+holds exactly one value, 19736, on 27.3 % of the frame:
+
+  slice_0001   19736 -> 68,287 px (27.33 %)   next most common: 62 px
+  slice_0051   19736 -> 68,282 px (27.33 %)   next most common: 77 px
+  slice_0101   19736 -> 68,295 px (27.33 %)   next most common: 69 px
+
+The four-orders-of-magnitude gap to the runner-up is the signature of a fill
+constant, not a physical population. Mapping where those pixels sit confirms it:
+the NON-constant region is a disc (row 16 spans 35 px, row 128 spans 407, row
+256 spans 476, symmetric back down). Fitting a circle gives centre (237.5,
+256.0), radius 238.0, and 98.5 % agreement with the constant-value mask;
+predicted outside-disc fraction 28.8 % against 27.3 % observed. It is the area
+outside the circular reconstruction field of view - a cylinder stored in a
+rectangular raster.
+
+Checked for downstream effect, since a 27 % constant region does reach the
+network: it does not cause anything. Mean predicted probability over that region
+is 0.0014-0.0025 across four slices, i.e. the model reads it as background. It
+also does not distort the min-max window, because 19736 sits mid-range within
+the sample's own 13019-29734. Percentile mode is the one place 27 % of pixels on
+a single value will move the window noticeably.
+
+So the plot was correct and merely unreadable: one bar forced the axis to 80,000
+and squashed the sample distribution - which is what the panel exists to show -
+into the bottom few per cent.
+
+Two changes:
+
+  * Counts are now log-scaled. On this slice the second-tallest bin goes from
+    5.8 % to 74.5 % of the plot height, and the median bin from 1.1 % to 59.8 %.
+    The scale is symlog rather than plain log: logarithmic across the counts
+    that matter, but defined at zero, so the empty bins still sit on the
+    baseline instead of being silently dropped. Drawn with st.vega_lite_chart
+    because st.bar_chart has no scale control; that also replaces 160 rotated
+    category labels with a real quantitative axis. No new dependency - Streamlit
+    already provides the API, and the spec validates against Vega-Lite v6.4.1.
+
+  * imaging.dominant_value() reports any single intensity holding more than 5 %
+    of the frame, and Figure 3's caption names it. The caption states the
+    observation first and its usual cause second, because the app can measure
+    that one exact value dominates but cannot verify what produced it.
+
+Test: test_imaging.py::test_dominant_value_finds_a_reconstruction_fill_constant
+      test_imaging.py::test_dominant_value_ignores_a_smoothly_spread_distribution
+      test_imaging.py::test_dominant_value_handles_degenerate_input
+      test_imaging.py::test_dominant_value_threshold_is_respected
+      The negative control matters as much as the positive one: a genuine mode
+      in continuous-valued data is spread over many adjacent values and must not
+      be labelled as a fill constant.
+
+
+================================================================================
+4. DEPENDENCY REDUCTION
+================================================================================
+
+REMOVED (5 packages):
+  segmentation-models      last released 2020, unmaintained
+  efficientnet             pulled in by the above
+  image-classifiers        pulled in by the above
+  Keras-Applications       pulled in by the above, pinned <= 1.0.8
+  albumentations           used for exactly one centred reflect pad
+
+ADDED (2 packages):
+  scikit-image             the reference morphometry implementation
+  scipy                    distance transform / watershed (already an
+                           indirect dependency of scikit-image)
+
+Why segmentation_models could not simply be deleted
+---------------------------------------------------
+The saved graph in best_battery_unet_1.keras references two symbols by name
+that only exist inside that dependency chain. Removing the import makes the
+model fail to load:
+
+  TypeError: Could not locate function 'swish'
+  TypeError: Could not locate class 'FixedDropout'
+
+The old app.py's `import segmentation_models as sm` was therefore doing two
+jobs: providing get_preprocessing(), and - invisibly - registering those two
+symbols with Keras as a side effect of the import.
+
+Both have exact stock equivalents:
+
+  swish(x) = x * sigmoid(x)          == keras.activations.silu
+  FixedDropout                        == keras.layers.Dropout, differing only
+                                         in how it derives a dynamic
+                                         noise_shape WHILE TRAINING. At
+                                         inference both are the identity.
+
+inference.register_custom_objects() registers these against Keras 3 before
+loading. Note that passing custom_objects= to load_model() does NOT work here:
+Keras's activations.get() calls deserialize_keras_object() without forwarding
+custom_objects, so the global registry must be used instead.
+
+Equivalence verified numerically, not assumed
+---------------------------------------------
+  layer count       271           vs 271           identical
+  parameter count   10,115,501    vs 10,115,501    identical
+  output @ 160x160  max |diff| = 0.0               bit-identical
+  output @ 512x512  max |diff| = 1.49e-06          float32 kernel jitter only
+                                                   (oneDNN reorders reductions;
+                                                   1e-6 on a sigmoid output
+                                                   flips no pixel at any
+                                                   sensible threshold)
+
+Preprocessing was also inlined rather than imported. sm.get_preprocessing(
+'efficientnetb0') is ImageNet "torch" mode: x/255, then per-channel
+standardisation with mean (0.485, 0.456, 0.406) and s.d. (0.229, 0.224, 0.225).
+Verified max |diff| = 0.0 exactly against the library function.
+
+albumentations was used only for:
+  A.PadIfNeeded(min_height=512, min_width=512, border_mode=cv2.BORDER_REFLECT)
+which is one call to cv2.copyMakeBorder with centred offsets. The centring
+convention (top = pad // 2) is reproduced exactly and pinned by a test.
+
+Other packaging changes
+-----------------------
+  * The SM_FRAMEWORK="tf.keras" environment hack at the top of app.py is gone.
+  * requirements.txt now carries version bounds and an explanatory header.
+  * requirements-dev.txt added for pytest.
+
+
+================================================================================
+5. NEW CAPABILITIES
+================================================================================
+
+5.1  Re-analysis without re-running the network
+     The probability map is kept in session state. Threshold, minimum area,
+     hole filling, edge exclusion, watershed separation, connectivity and voxel
+     size are all re-applied instantly to the stored prediction. Only intensity
+     normalisation and the inference options (TTA, tiling) need a new forward
+     pass, and the app tells you when the displayed result is stale.
+     Previously every change meant a full re-run, and results were lost on any
+     widget interaction.
+
+5.2  Batch / stack processing
+     Upload a whole stack. Per-slice summary table, a slice selector for the
+     figures, and an option to pool every slice into one table and one set of
+     distributions. One bad file no longer aborts the batch.
+
+5.3  Physical units
+     Enter a voxel size in um/px and every length, area and diameter converts
+     to micrometres, column headers update, and a scale bar with a rounded
+     length is burned into the figures. Dimensionless descriptors are
+     unaffected (pinned by a test).
+
+5.4  Watershed separation of touching particles
+     Contacting grains were previously merged into a single implausibly large
+     region. An optional distance-transform watershed with watershed_line=True
+     cuts them along the narrow necks while preserving each particle's outer
+     boundary. Two controls: smoothing sigma and minimum seed spacing.
+
+5.5  Edge-truncated particle handling
+     Particles clipped by the field of view have meaningless size and shape.
+     They are now flagged in a dedicated column, drawn in a distinct colour in
+     the outline view, and can be excluded entirely. The fraction affected is
+     shown as a headline statistic.
+
+5.6  Adjustable threshold and minimum area
+     Both were hard-coded (0.5 and 10 px). Both are now controls, with the
+     threshold recorded in the exported provenance.
+
+5.7  Tiled inference
+     Large fields of view are processed in overlapping windows feathered
+     together with a raised-cosine blend. Bounds peak memory and keeps each
+     patch near the 512 x 512 statistics the encoder was trained on.
+
+5.8  Flip-averaged inference (TTA)
+     Optional averaging over horizontal, vertical and 180-degree flips.
+     Roughly 4x the cost, for steadier boundaries.
+
+5.9  Intensity histogram panel
+     Shows the raw source distribution with the chosen window marked and the
+     percentage of pixels inside it. This exists specifically so the failure
+     mode described in 7 - one extreme voxel flattening a slice - is visible
+     rather than silent.
+
+5.10 Distributions tab
+     Histograms with linear or log-spaced bins for any descriptor, D10/D50/D90
+     and span ((D90-D10)/D50), and a scatter plot of any two descriptors with
+     the Pearson correlation.
+
+5.11 Property heat maps
+     Colour every particle by any descriptor, with a colour bar. Four colour
+     maps, including a palette-derived sequential ramp whose control points
+     descend monotonically in relative luminance (0.78 -> 0.55 -> 0.36 -> 0.10)
+     so it stays readable in greyscale and with colour-vision deficiency.
+
+5.12 Export
+     Particle table CSV (pooled across the stack, with source and preprocessing
+     columns), per-slice summary CSV (which also carries the preprocessing mode
+     per slice), binary mask PNG for the selected slice, a Markdown methods
+     paragraph ready to paste into a manuscript, and a run-metadata JSON record.
+
+     The methods paragraph reports preprocessing as four separate stages rather
+     than one line, because collapsing them is what made the earlier default
+     easy to get wrong: (1) source decoding and the bit depth it preserved,
+     (2) the intensity conversion, (3) the EfficientNet/ImageNet standardisation,
+     (4) reflect padding and its removal from the probability map before
+     thresholding. The conversion mode appears in all four exports, so results
+     produced under different preprocessing cannot be pooled unnoticed.
+
+5.13 Actionable model-loading errors
+     The weights are 122 MB behind Git LFS. A clone made without LFS installed
+     yields a ~130-byte pointer file. The app now detects both the missing file
+     and the pointer-file case and prints the exact commands to fix it, instead
+     of failing with a Keras deserialisation traceback. Verified: with the
+     weights absent the app still renders its full interface and explains
+     itself, with zero exceptions.
+
+5.14 Library usable without Streamlit
+     Everything scientific lives in batseg/ and imports cleanly on its own, so
+     the same code can be driven from a notebook or a batch script. Example in
+     the README.
+
+
+================================================================================
+6. FRONTEND REBUILD
+================================================================================
+
+Supplied palette:
+  #81A6C6 steel    #AACDDC sky    #F3E3D0 cream    #D2C4B4 sand
+
+Design intent: laboratory instrument software crossed with a journal page.
+Restrained hairlines, a serif display face, tabular figures on every number,
+and no decoration that does not carry information.
+
+Colour system
+  The supplied palette contains no dark tone, so body text needed one. Rather
+  than introduce an unrelated colour, the darks are derived from the same hue
+  family: #4A7396 and #3A5C79 (steel, darkened) and #16202A (ink). #F3E3D0 is
+  too saturated for a full-page background, so the page uses a lighter tint of
+  it (#FBF7F2) and the cream is reserved for panels and the masthead wash.
+
+  Contrast was checked rather than eyeballed. #4A7396 on the paper background
+  gives 4.66:1 (passes AA); #3A5C79 gives 6.55:1. #AACDDC at full strength
+  behind accent text only reaches 2.91:1, so where it is used as a fill - the
+  numbered section chips - it is diluted to 26% rather than used neat.
+
+Typography
+  System font stacks only, no web fonts, so the app works fully offline:
+    headings  ui-serif / Iowan Old Style / Palatino / Georgia
+    interface ui-sans-serif / Segoe UI / Roboto
+    numerals  ui-monospace / JetBrains Mono / Cascadia / Consolas
+  Every numeric display uses font-variant-numeric: tabular-nums so columns of
+  figures align.
+
+Light and dark
+  Both themes are fully defined. The stylesheet honours the OS preference via
+  prefers-color-scheme and lets Streamlit's explicit data-theme attribute
+  override it in both directions.
+
+Components built
+  masthead with a faint technical grid and a live status strip (model, device,
+  calibration, threshold); numbered section rules; metric tiles; journal-style
+  figure captions; key/value provenance blocks; bordered notes at three
+  severities; inline colour-bar legends as base64 data URIs.
+
+Two files must stay in step, and this is noted in the README:
+  .streamlit/config.toml   colours Streamlit's own widgets
+  assets/styles.css        everything else
+
+Security note: the page renders with unsafe_allow_html=True, so every builder
+in theme.py escapes its inputs. The one exception, theme.note(), is documented
+as trusting its argument, and all three call sites that pass user-derived text
+(file names, error messages) escape it first. Pinned by tests that feed a
+<script> payload through every builder.
+
+Verified: all 24 design tokens are both defined and used; braces balance;
+no undefined var() references.
+
+
+================================================================================
+7. MODEL PERFORMANCE AND PREPROCESSING (WITH TWO CORRECTIONS)
+================================================================================
+
+7.1  Current model, legacy 8-bit preprocessing, padding cropped before scoring
+------------------------------------------------------------------------------
+These are the results for the shipped weights (best_battery_unet_1.keras) under
+the default legacy_8bit preprocessing, with the reflect padding removed from the
+probability map before IoU was computed. They are the best figures obtained for
+this model so far.
+
+  dataset      n     max IoU   median IoU   mean IoU   min IoU
+  ---------------------------------------------------------------
+  Test        244     96.68%      93.61%      91.49%    61.92%
+  AFC          50     95.06%      87.22%      87.50%    76.65%
+  AFD          50     95.52%      85.27%      85.70%    76.25%
+
+Reported separately and deliberately NOT pooled. The three sets differ in size
+(244 / 50 / 50) and in acquisition, and no paired test has been run across them,
+so their means are not comparable as though drawn from one distribution. The AFC
+and AFD medians sit 6-8 points below the test set; whether that is a genuine
+domain shift or sampling has not been established.
+
+These figures come from a different evaluation than 7.2, on different images.
+The two sets of numbers are not comparable with each other.
+
+7.2  Mode comparison at fixed weights (100 reference slices)  [EXPLORATORY]
+------------------------------------------------------------------------------
+This is an exploratory sensitivity analysis, not the production configuration.
+It is reproduced for users in docs/preprocessing_validation.md and deliberately
+kept OUT of the main README, where it distracted from the validated production
+configuration in 7.1 and led readers to think min-max was recommended.
+
+The repository ships 100 slices with hand-drawn reference masks (50 per charge
+state). Every slice was scored against every conversion mode at threshold
+0.50 - 400 forward passes.
+
+  mode         Dice    mean IoU  median IoU  worst IoU
+  -------------------------------------------------------------
+  legacy_8bit  0.927     0.866      0.867      0.763    <- default
+  minmax       0.936     0.882      0.915      0.635
+  percentile   0.927     0.867      0.895      0.605
+  clahe        0.847     0.736      0.746      0.545
+
+Paired comparison, min-max vs the legacy conversion:
+  mean IoU difference    +0.0157
+  median IoU difference  +0.0424
+  wins                   68 / 100 slices
+  sign test              p = 4.1e-04    (significant)
+  Wilcoxon signed-rank   p = 2.3e-02    (significant)
+  paired t-test          p = 0.097      (NOT significant)
+  worst regression       -0.2305 IoU
+  best gain              +0.1653 IoU
+
+Per charge state:
+  charge 4.5V      legacy_8bit 0.8750   minmax 0.8843   delta +0.0093
+  discharge 1.6V   legacy_8bit 0.8570   minmax 0.8791   delta +0.0222
+
+Conclusions, stated carefully:
+
+  * This table compares MODES AT FIXED WEIGHTS. It provides evidence about
+    sensitivity to input conversion on this particular dataset, but it is not
+    sufficient on its own to replace the model-matched legacy preprocessing as
+    the production default. Min-max showed a small improvement in mean and
+    median IoU on the 100-slice comparison, but poorer worst-case robustness and
+    has not been validated broadly enough as the default pipeline. Reading it as
+    a production recommendation was the original mistake (see CORRECTION 2).
+
+  * Where min-max leads, it leads USUALLY, not overwhelmingly. The mean gain is
+    only +0.016 and the paired t-test does not reach significance.
+
+  * Min-max is the LEAST ROBUST mode in the tail. A single extreme voxel
+    rescales the entire slice; on a few slices that costs up to 0.23 IoU. Its
+    worst case (0.635) is well below the legacy conversion's (0.763). This is
+    what the intensity-histogram panel (5.9) is for.
+
+  * CLAHE is decisively worse on this data - better on 2 slices out of 100 -
+    and should not be used here without a specific reason.
+
+CORRECTION 1
+------------
+An interim figure I reported during this work claimed min-max was worth
+"+8.9 IoU points" over the legacy behaviour. That came from an 8-slice
+subsample and DID NOT SURVIVE the full 100-slice run. The real mean effect is
++1.6 IoU points, and it is not statistically significant by a paired t-test.
+
+The reason is instructive and is now recorded in the README: on this data the
+between-slice variance is comparable to the between-mode variance, so small
+samples are not informative. A 4-slice subsample ranked the legacy conversion
+FIRST. If you re-measure on your own data, use the whole stack.
+
+CORRECTION 2
+------------
+The 7.2 table was used to justify making min-max the production default, and it
+does not carry that weight on its own. The fixed-weights comparison provides
+evidence about sensitivity to input conversion on this particular dataset, but
+it is not sufficient on its own to replace the model-matched legacy
+preprocessing as the production default. Min-max showed a small improvement in
+mean and median IoU on the 100-slice comparison, but poorer worst-case
+robustness and has not been validated broadly enough as the default pipeline.
+Against that, the training history directly records which transformation the
+weights were fitted to: the legacy 16-bit-to-8-bit right shift.
+
+  The previous pipeline performed an implicit 16-bit-to-8-bit conversion. This
+  transformation matches the preprocessing used to train the current model and
+  remains the recommended default for these weights. Bit-depth-aware decoding is
+  retained so that preprocessing is explicit and user-selectable. Alternative
+  normalisation modes may improve results for some image distributions, but they
+  require separate validation.
+
+A separate training run using 16-bit-aware preprocessing did not improve on
+these weights and slightly reduced the evaluation metrics, which is consistent
+with that reading.
+
+The default was therefore returned to legacy_8bit, and the recommendation moved
+into the model contract (config.MODEL_CONTRACTS) so it travels with the weights
+file instead of being an arbitrary UI setting. The alternative modes are kept:
+they may well suit images acquired under different conditions. They are labelled
+as experimental, the app warns when one is selected, and the selected mode is
+recorded in the particle CSV, the slice summary, the methods text and the
+run-metadata JSON so results from two modes cannot be pooled unnoticed.
+
+Reproduce 7.2 with:
+
+  python scripts/validate.py --limit 50 --stride 1
+
+Note on threshold: 0.50 is the default but has not been optimised. Sweeping it
+against these same masks would likely gain more than the normalisation choice
+does, and is the single highest-value next experiment.
+
+
+================================================================================
+8. TEST SUITE
+================================================================================
+
+200 tests (199 pass, 1 conditional skip), runtime ~18 s.
+
+  tests/test_imaging.py       22   bit-depth detection and preservation before
+                                   any conversion, all four conversion modes,
+                                   the legacy right-shift regression vector
+                                   ([0,255,256,257,32768,65535] ->
+                                   [0,0,1,1,128,255]), determinism, colour
+                                   collapse, hot pixels, flat images, malformed
+                                   uploads, provenance
+  tests/test_preprocessing_contract.py
+                              17   the default mode is legacy_8bit and comes
+                                   from the model contract, a future model can
+                                   declare its own, unknown weights fall back
+                                   conservatively, the alternative modes are
+                                   still offered, and the selected mode reaches
+                                   the four-stage provenance record, the methods
+                                   prose and the run-metadata JSON
+  tests/test_inference.py     18   ImageNet preprocessing, padding for six
+                                   awkward shapes, crop round-trip, centring
+                                   convention, the probability map being cropped
+                                   BEFORE thresholding, no particle surviving
+                                   from mirrored padding, thresholding, model
+                                   loading, absence of segmentation_models
+  tests/test_morphometry.py   17   every descriptor, labelling, filtering,
+                                   watershed, hole handling, edge flagging,
+                                   ranking, calibration, empty input
+  tests/test_visuals.py       19   all renderers, colour maps, PNG round-trip,
+                                   scale bar, calibrated centroid mapping,
+                                   empty-input handling
+  tests/test_theme.py         58   HTML escaping of every builder, number
+                                   formatting, stylesheet integrity, guards
+                                   against the icon-font regression (3.12), and
+                                   the chart-field guard (3.16) applied to every
+                                   descriptor header in both unit systems
+  tests/test_config_toml.py    8   Streamlit theme file validity: the exact-ten
+                                   chart-colour rule (3.13), hex validity,
+                                   luminance monotonicity, dark theme present
+  tests/test_app_controls.py  41   every sidebar control has a substantial
+                                   tooltip, disabled controls explain what
+                                   would enable them, no unexplained jargon
+                                   (3.14), and changing the intensity conversion
+                                   marks the stored prediction stale
+
+Descriptor tests use synthetic shapes with closed-form answers, so a regression
+fails here rather than quietly shifting published numbers:
+  a disc's eccentricity must be 0.00
+  a 2:1 ellipse's must be 0.866
+  a 30 x 50 rectangle's area must be exactly 1500 px
+  a disc's area must be pi*r^2 to within 1%
+  a square's extent must be exactly 1.0
+
+The 16 tests that need the 122 MB weights file skip themselves when it is
+absent, so the suite still runs on a clone made without Git LFS.
+
+Beyond pytest, the app itself was exercised end to end via Streamlit's AppTest
+harness in four configurations - baseline two-slice stack, calibrated with
+watershed and edge exclusion and filled-label rendering, the empty-result path
+(threshold 0.95 with a 100,000 px minimum area), and the missing-weights path -
+all with zero exceptions. It was also started as a real server and confirmed to
+serve and pass its health check with no configuration warnings.
+
+
+================================================================================
+9. REPOSITORY AND DOCUMENTATION
+================================================================================
+
+README.md
+  What it does; requirements; Git LFS installation per platform with a check
+  that the weights actually downloaded; virtual environment and dependency
+  setup for Windows and Unix; running the app and overriding the weights path;
+  a recommended first run; a table of which settings re-run inference and which
+  do not; every measured quantity defined; the validated model performance on
+  the Test, AFC and AFD sets and a short statement of why legacy_8bit is the
+  default; project layout; tests; a troubleshooting section covering the errors
+  a new user will actually hit; library usage without Streamlit; notes for
+  contributors explaining why the dependencies were removed and why the padding
+  must be cropped; and the licence.
+
+  The detailed four-mode comparison was moved out to
+  docs/preprocessing_validation.md. It is scientifically useful as an
+  exploratory record, but in the main README it competed with the validated
+  production configuration and implied min-max was the recommendation.
+
+docs/preprocessing_validation.md
+  The exploratory sensitivity analysis: the four-mode table, the paired
+  statistics and their p-values, the per-charge-state split, the interpretation,
+  and the correction to the earlier 8-slice figure. Labelled at the top as
+  exploratory, performed on a different 100-slice dataset from the one used to
+  validate the shipped model, and explicitly not a change to the default.
+
+LICENSE
+  PolyForm Noncommercial License 1.0.0. Permits academic and public research,
+  teaching, personal study, modification and redistribution; prohibits
+  commercial use. The sample data and trained weights are covered by the same
+  terms.
+
+9.1  Sample data renamed and reduced for public release
+------------------------------------------------------------------------------
+The dataset directory carried Polish names and 200 files (30 MB), neither of
+which suits a public repository.
+
+  Nowe_maski_02_07/                       -> sample_data/
+    02_After_first_charge_4.5V/           ->   charge_4.5V/
+      txm_png_16bit/                      ->     images/
+      Zrobione_maski/                     ->     masks/
+    03_After_first_discharge_1.6V/        ->   discharge_1.6V/
+      txm_png_16bit/                      ->     images/
+      Zrobione_maski/                     ->     masks/
+
+Renamed with git mv, so file history follows. Slice file names (slice_NNNN.png)
+are unchanged, and every image still has an identically named mask.
+
+Reduced from 100 image/mask pairs to 20: 10 per charge state, taking every fifth
+of the 50 available (slice_0001, 0051, 0101 ... 0451). Sampling by stride rather
+than taking the first 10 keeps the subset spanning the full depth of each stack
+instead of clustering at one end. 200 files / 30 MB -> 40 files / 5.9 MB.
+
+The removed 160 files remain in git history at commit e4ad72e and can be
+restored with:
+
+  git checkout e4ad72e -- Nowe_maski_02_07
+
+CONSEQUENCE FOR REPRODUCIBILITY - read this before quoting any number.
+  The 100-slice sensitivity analysis in 7.2 and docs/preprocessing_validation.md
+  CANNOT be reproduced from a clone any more, because only a fifth of that set
+  ships. scripts/validate.py now runs against the 20-pair subset: it confirms
+  the pipeline works and shows the same qualitative ordering of modes, but its
+  numbers differ from the recorded ones and must not be quoted as validation
+  results. Both documents state this explicitly, as does sample_data/README.md.
+
+  The Test (244), AFC (50) and AFD (50) sets behind the model-performance
+  figures in 7.1 were never in this repository and are unaffected.
+
+Also updated: scripts/validate.py (DATA_ROOT, IMAGE_DIR, MASK_DIR, and its
+--limit / --stride defaults, which were 4 / 15 and would have selected a single
+slice from the smaller stacks), the .gitignore CSV exception, and the path
+references in README.md, docs/preprocessing_validation.md and batseg/config.py.
+
+sample_data/README.md was added, recording the structure, what the subset is
+sampled from, its 16-bit range, that it is a demonstration subset rather than an
+evaluation set, and its licence.
+
+.github/workflows/tests.yml
+  Runs pytest on Python 3.11, 3.12 and 3.13, plus an AppTest smoke check.
+  Checks out with LFS DISABLED deliberately: it keeps CI fast and it
+  continuously proves the no-LFS path still degrades gracefully.
+
+.gitattributes
+  Was one line. Now normalises line endings (* text=auto eol=lf) so the repo
+  stays clean across platforms, keeps the LFS rule for *.keras, and marks image
+  formats binary.
+
+.gitignore
+  Added test and tooling caches, editor directories, and .claude/ (a session
+  artifact containing local absolute paths, which should not reach a public
+  repo). Importantly, .streamlit/ was UN-ignored - the previous rule would have
+  excluded the theme, which is part of the application - and replaced with a
+  narrow ignore of .streamlit/secrets.toml only.
+
+
+================================================================================
+10. DELIBERATELY NOT DONE
+================================================================================
+
+(RESOLVED) A licence file has since been added.
+  This entry originally recorded that no licence was set, which left a public
+  repository granting nobody the legal right to use, copy or modify the code.
+  LICENSE now carries the PolyForm Noncommercial License 1.0.0: academic and
+  public research, teaching, personal study, modification and redistribution are
+  permitted; commercial use is not. The sample tomography data and the trained
+  weights are redistributed under the same noncommercial terms.
+  Update 2026-10-26: in the nfto-neural-nets repository the sample data and the
+  weights are released under CC BY 4.0 (../LICENSE-DATA); the app code keeps
+  the PolyForm Noncommercial License.
+
+The model was not retrained or modified.
+  best_battery_unet_1.keras is byte-for-byte unchanged. Everything here is
+  about what surrounds it.
+
+The threshold was not tuned.
+  0.50 is inherited from the original app. See the note at the end of 7.
+
+(RESOLVED) The sample data directory has since been renamed and reduced.
+  This entry originally recorded that Nowe_maski_02_07/ and its Polish directory
+  names were untouched, and that ~200 files were committed to the repository.
+  Both have been addressed for public release - see 9.1.
+
+
+================================================================================
+11. SUGGESTED NEXT STEPS
+================================================================================
+
+In rough order of value:
+
+  1. (DONE) A LICENSE file was added: PolyForm Noncommercial 1.0.0.
+
+  2. Sweep the probability threshold against the 100 reference masks. Likely a
+     larger gain than any conversion-mode choice, and it is a one-parameter
+     experiment you can run with a small extension to scripts/validate.py.
+
+  3. Record the real voxel size of your reconstructions somewhere in the repo,
+     or better, read it from the acquisition metadata. Every length the app
+     reports is in pixels until someone types that number in, and a wrong or
+     forgotten value silently invalidates every physical measurement.
+
+  4. Consider whether the reference masks should drive a permanent regression
+     test - a CI job asserting mean IoU stays above, say, 0.85 would catch any
+     future change that silently degrades the model pipeline. It needs LFS in
+     CI, so it would be a separate, slower workflow.
+
+  5. If you move to 3D, the descriptors here are all 2D. Per-slice morphometry
+     of a 3D particle measures a cross-section, not the particle - worth
+     stating explicitly in any write-up that uses this tool on stack data.
+
+  6. GPU: TensorFlow >= 2.11 has no native Windows GPU support, so this runs on
+     CPU on your machine regardless of hardware. WSL2 or Linux would give a
+     large speed-up, which matters most for stack processing and TTA.
+
+================================================================================
+END
+================================================================================
